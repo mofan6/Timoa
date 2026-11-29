@@ -343,6 +343,18 @@
     "設定結束時間",
     "Set end time"
   ],
+  "结束时提醒": [
+    "結束時提醒",
+    "Remind at end"
+  ],
+  "计划结束": [
+    "計畫結束",
+    "Plan ended"
+  ],
+  "已到计划结束时间。": [
+    "已到計畫結束時間。",
+    "The scheduled end time has arrived."
+  ],
   "提示音": [
     "提示音",
     "Sound"

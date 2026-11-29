@@ -29,6 +29,7 @@ component AlarmEditor inherits Rectangle {
     in-out property<int> repeat-index;
     in property<[bool]> selected-days;
     in-out property<bool> use-end;
+    in-out property<bool> remind-at-end;
     in-out property<int> end-hour;
     in-out property<int> end-minute;
     in-out property<bool> warn-before;
@@ -74,6 +75,14 @@ component AlarmEditor inherits Rectangle {
             VerticalLayout { width: 42px; alignment: center; Toggle { checked: root.use-end; label: @tr("设置结束时间"); toggled => { root.use-end = !root.use-end; } } }
         }
         if root.use-end: TimePicker { hour <=> root.end-hour; minute <=> root.end-minute; height: 44px; }
+        if root.use-end: HorizontalLayout {
+            height: 36px;
+            Text { text: @tr("结束时提醒"); color: Theme.muted; vertical-alignment: center; }
+            VerticalLayout { width: 42px; alignment: center; Toggle {
+                checked: root.remind-at-end; label: @tr("结束时提醒");
+                toggled => { root.remind-at-end = !root.remind-at-end; }
+            } }
+        }
         HorizontalLayout {
             height: 44px; spacing: 10px;
             Text { text: @tr("提示音"); color: Theme.muted; width: 48px; vertical-alignment: center; }
@@ -240,6 +249,7 @@ export component MainWindow inherits Window {
     in-out property<int> editor-repeat-index;
     in property<[bool]> editor-selected-days;
     in-out property<bool> editor-use-end;
+    in-out property<bool> editor-remind-at-end;
     in-out property<int> editor-end-hour;
     in-out property<int> editor-end-minute;
     in-out property<bool> editor-warn-before;
@@ -528,6 +538,7 @@ export component MainWindow inherits Window {
             date <=> root.editor-date; sounds: root.sounds; sound-available: root.sound-available;
             sound-index <=> root.editor-sound-index; repeat-index <=> root.editor-repeat-index;
             selected-days: root.editor-selected-days; use-end <=> root.editor-use-end;
+            remind-at-end <=> root.editor-remind-at-end;
             end-hour <=> root.editor-end-hour; end-minute <=> root.editor-end-minute;
             warn-before <=> root.editor-warn-before; error-message: root.editor-error-message;
             has-custom: root.has-custom; preview-index: root.preview-index;
@@ -961,7 +972,7 @@ export component MiniWindow inherits Window {
 
 export component AlertWindow inherits Window {
     title: @tr("Timoa 提醒"); width: 360px;
-    height: (root.clock-chime ? 132px : root.warning ? 146px : 192px) + alert-message.preferred-height;
+    height: (root.clock-chime ? 132px : root.warning || root.end-reminder ? 146px : 192px) + alert-message.preferred-height;
     background: Theme.bg; default-font-family: Typography.body-family;
     icon: @image-url("../assets/logo.svg");
     always-on-top: true;
@@ -970,12 +981,13 @@ export component AlertWindow inherits Window {
     in property<bool> warning;
     in property<bool> countdown;
     in property<bool> clock-chime;
+    in property<bool> end-reminder;
     in property<[string]> quick-labels;
     callback dismiss(); callback quick-round(int); callback restart();
     VerticalLayout { padding: 22px; spacing: 14px;
         EmphasisText { text: root.heading; color: Theme.accent-text; font-size: 24px; height: 34px; }
         alert-message := Text { text: root.label; color: Theme.text; font-size: 15px; wrap: word-wrap; vertical-stretch: 0; }
-        if !root.warning && !root.clock-chime: HorizontalLayout { spacing: 8px; height: 32px;
+        if !root.warning && !root.clock-chime && !root.end-reminder: HorizontalLayout { spacing: 8px; height: 32px;
             for value[index] in root.quick-labels: ActionButton {
                 label: value; quiet: true; preferred-height: 32px; min-height: 28px; text-size: 12px;
                 clicked => { root.quick-round(index); }

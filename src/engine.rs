@@ -3,6 +3,9 @@ use crate::data::*;
 use chrono::{Local, TimeZone, Timelike};
 use std::{collections::{HashMap, HashSet}, time::{Duration, Instant}};
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AlarmPhase { Start, End }
+
 #[derive(Clone)]
 pub struct Alert {
     pub token: String,
@@ -14,6 +17,35 @@ pub struct Alert {
     pub countdown: bool,
     pub clock_chime: bool,
     pub default_label: bool,
+    pub alarm_occurrence: Option<(i64, AlarmPhase)>,
+}
+
+impl Alert {
+    pub fn is_alarm_end(&self) -> bool {
+        matches!(self.alarm_occurrence, Some((_, AlarmPhase::End)))
+    }
+}
+
+pub fn next_alarm_event(alarm: &Alarm) -> Option<(i64, AlarmPhase)> {
+    if !alarm.enabled { return None; }
+    if alarm.start_processed {
+        alarm.end_fire_at().map(|at| (at, AlarmPhase::End))
+    } else {
+        Some((alarm.fire_at, AlarmPhase::Start))
+    }
+}
+
+fn alarm_alert(alarm: &Alarm, phase: AlarmPhase) -> Alert {
+    let (title, default_label) = match phase {
+        AlarmPhase::Start => ("闹钟提醒", "计划的时间到了。"),
+        AlarmPhase::End => ("计划结束", "已到计划结束时间。"),
+    };
+    Alert {
+        token: new_id(), id: alarm.id.clone(), title: title.into(),
+        label: if alarm.label.is_empty() { default_label.into() } else { alarm.label.clone() },
+        sound: alarm.sound, warning: false, countdown: false, clock_chime: false,
+        default_label: alarm.label.is_empty(), alarm_occurrence: Some((alarm.fire_at, phase)),
+    }
 }
 
 pub struct Engine {
@@ -127,11 +159,13 @@ impl Engine {
         self.doc.settings.auto_cycle = enabled;
         if !enabled { self.cycle_waits.clear(); }
     }
-    pub fn upcoming_alarms(&self, now: i64, seconds: i64) -> Vec<&Alarm> {
+    pub fn upcoming_alarms(&self, now: i64, seconds: i64) -> Vec<(&Alarm, i64, AlarmPhase)> {
         let until = now.saturating_add(seconds.max(0));
-        let mut alarms: Vec<_> = self.doc.alarms.iter().filter(|alarm|
-            alarm.enabled && alarm.fire_at >= now && alarm.fire_at <= until).collect();
-        alarms.sort_by_key(|alarm| alarm.fire_at);
+        let mut alarms: Vec<_> = self.doc.alarms.iter().filter_map(|alarm| {
+            let (at, phase) = next_alarm_event(alarm)?;
+            (at >= now && at <= until).then_some((alarm, at, phase))
+        }).collect();
+        alarms.sort_by_key(|&(_, at, _)| at);
         alarms
     }
     pub fn stopwatch_elapsed(&self) -> u64 {
@@ -248,10 +282,15 @@ impl Engine {
     pub fn toggle_alarm(&mut self, id: &str) {
         if let Some(alarm) = self.doc.alarms.iter_mut().find(|a| a.id == id) {
             alarm.enabled = !alarm.enabled;
-            if alarm.enabled && alarm.days != 0 && alarm.fire_at <= Local::now().timestamp() {
-                if let Some(next) = next_occurrence(Local::now().timestamp(), alarm.hour, alarm.minute, alarm.days) { alarm.fire_at = next; }
+            let now = Local::now().timestamp();
+            let waiting_for_end = alarm.start_processed && alarm.end_fire_at().is_some_and(|at| at >= now);
+            if alarm.enabled && alarm.days != 0 && alarm.fire_at <= now && !waiting_for_end {
+                if let Some(next) = next_occurrence(now, alarm.hour, alarm.minute, alarm.days) {
+                    alarm.fire_at = next;
+                    alarm.start_processed = false;
+                }
             }
-            if alarm.warn_before && Local::now().timestamp() >= alarm.fire_at - 300 { self.warned.insert((alarm.id.clone(), alarm.fire_at)); }
+            if alarm.warn_before && now >= alarm.fire_at - 300 { self.warned.insert((alarm.id.clone(), alarm.fire_at)); }
         }
     }
     pub fn put_alarm(&mut self, alarm: Alarm) {
@@ -290,35 +329,67 @@ impl Engine {
                     self.cycle_waits.insert(id.clone(), Instant::now() + Duration::from_secs(self.doc.settings.cycle_interval_seconds.min(3600).max(1)));
                 }
                 alerts.push(Alert { token: new_id(), id, title: "时间到了".into(), label: if timer.label.is_empty() { "这一轮专注已完成。".into() } else { timer.label.clone() },
-                    sound: timer.sound, warning: false, countdown: true, clock_chime: false, default_label: timer.label.is_empty() });
+                    sound: timer.sound, warning: false, countdown: true, clock_chime: false, default_label: timer.label.is_empty(),
+                    alarm_occurrence: None });
                 changed = true;
             }
         }
         let now = Local::now().timestamp();
         if let Some(alert) = self.clock_chime(now) { alerts.push(alert); }
+        changed |= self.tick_alarms(now, &mut alerts);
+        (alerts, changed)
+    }
+
+    fn tick_alarms(&mut self, now: i64, alerts: &mut Vec<Alert>) -> bool {
+        const GRACE: i64 = 300;
+        let mut changed = false;
         let mut remove = vec![];
         let mut missed = 0;
         for alarm in &mut self.doc.alarms {
             if !alarm.enabled { continue; }
-            if alarm.warn_before && now >= alarm.fire_at - 300 && now < alarm.fire_at && self.warned.insert((alarm.id.clone(), alarm.fire_at)) {
+            if !alarm.start_processed && alarm.warn_before && now >= alarm.fire_at - GRACE && now < alarm.fire_at
+                && self.warned.insert((alarm.id.clone(), alarm.fire_at)) {
                 alerts.push(Alert { token: new_id(), id: alarm.id.clone(), title: "还有 5 分钟".into(), label: alarm.label.clone(),
-                    sound: if alarm.sound == 0 { 0 } else { 1 }, warning: true, countdown: false, clock_chime: false, default_label: false });
+                    sound: if alarm.sound == 0 { 0 } else { 1 }, warning: true, countdown: false, clock_chime: false,
+                    default_label: false, alarm_occurrence: Some((alarm.fire_at, AlarmPhase::Start)) });
             }
             if now < alarm.fire_at { continue; }
-            let occurrence = if alarm.days == 0 { alarm.fire_at }
-                else { previous_occurrence(now, alarm.hour, alarm.minute, alarm.days).unwrap_or(alarm.fire_at) };
+            if alarm.start_processed && alarm.end_fire_at().is_some_and(|at| now < at) { continue; }
+            // After a long sleep, consider only the most recent eligible occurrence.
+            if alarm.days != 0
+                && let Some(latest) = previous_occurrence(now, alarm.hour, alarm.minute, alarm.days)
+                && latest > alarm.fire_at {
+                alarm.fire_at = latest;
+                alarm.start_processed = false;
+            }
+            let end = alarm.end_fire_at();
+            if !alarm.start_processed {
+                if end.is_none_or(|at| now < at) {
+                    if now - alarm.fire_at <= GRACE { alerts.push(alarm_alert(alarm, AlarmPhase::Start)); }
+                    else { missed += 1; }
+                }
+                alarm.start_processed = true;
+                changed = true;
+            }
+            if let Some(at) = end {
+                if now < at { continue; }
+                if now - at <= GRACE { alerts.push(alarm_alert(alarm, AlarmPhase::End)); }
+                else { missed += 1; }
+            }
             if alarm.days == 0 { remove.push(alarm.id.clone()); }
-            else if let Some(next) = next_occurrence(now, alarm.hour, alarm.minute, alarm.days) { alarm.fire_at = next; }
-            if now - occurrence <= 300 {
-                alerts.push(Alert { token: new_id(), id: alarm.id.clone(), title: "闹钟提醒".into(), label: if alarm.label.is_empty() { "计划的时间到了。".into() } else { alarm.label.clone() },
-                    sound: alarm.sound, warning: false, countdown: false, clock_chime: false, default_label: alarm.label.is_empty() });
-            } else { missed += 1; }
+            else if let Some(next) = next_occurrence(now, alarm.hour, alarm.minute, alarm.days) {
+                alarm.fire_at = next;
+                alarm.start_processed = false;
+            } else {
+                // Invalid local calendar or no future occurrence: avoid replaying a due event.
+                alarm.enabled = false;
+            }
             changed = true;
         }
         self.doc.alarms.retain(|a| !remove.contains(&a.id));
         self.warned.retain(|(id, fire)| self.doc.alarms.iter().any(|a| &a.id == id && a.fire_at == *fire));
         if missed > 0 { self.message = format!("离开期间错过了 {missed} 项闹钟，已更新到下一次计划。"); }
-        (alerts, changed)
+        changed
     }
     fn clock_chime(&mut self, now: i64) -> Option<Alert> {
         let previous = std::mem::replace(&mut self.clock_checked_at, now);
@@ -335,7 +406,7 @@ impl Engine {
         self.last_chime_boundary = boundary;
         Some(Alert { token: new_id(), id: format!("clock-{boundary}"), title: title.into(),
             label: format!("{:02}:{:02}", local.hour(), local.minute()), sound: self.doc.settings.default_sound,
-            warning: false, countdown: false, clock_chime: true, default_label: false })
+            warning: false, countdown: false, clock_chime: true, default_label: false, alarm_occurrence: None })
     }
 }
 
@@ -348,6 +419,83 @@ mod tests {
     fn boundary(hour: u32, minute: u32) -> i64 {
         Local::now().date_naive().and_hms_opt(hour, minute, 0).unwrap()
             .and_local_timezone(Local).earliest().unwrap().timestamp()
+    }
+
+    #[test]
+    fn one_time_end_reminder_survives_reload_and_fires_once() {
+        let start = boundary(8, 0);
+        let end = boundary(9, 0);
+        let mut state = engine();
+        state.doc.alarms.push(Alarm {
+            id: "study".into(), label: "Study".into(), hour: 8, fire_at: start,
+            end_minute: Some(540), remind_at_end: true, enabled: true, sound: 3,
+            warn_before: true, ..Alarm::default()
+        });
+        let mut alerts = vec![];
+        state.tick_alarms(start - 300, &mut alerts);
+        assert_eq!(alerts.len(), 1);
+        assert!(alerts[0].warning);
+        alerts.clear();
+        assert!(state.tick_alarms(start, &mut alerts));
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].alarm_occurrence, Some((start, AlarmPhase::Start)));
+        let restored = parse(&serde_json::to_vec(&state.doc).unwrap()).unwrap();
+        let mut state = Engine::new(restored, String::new());
+        assert_eq!(state.upcoming_alarms(end - 60, 1800)[0].1, end);
+        alerts.clear();
+        assert!(!state.tick_alarms(end - 1, &mut alerts));
+        assert!(alerts.is_empty());
+        assert!(state.tick_alarms(end, &mut alerts));
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].alarm_occurrence, Some((start, AlarmPhase::End)));
+        assert_eq!(alerts[0].sound, 3);
+        assert_eq!(alerts[0].label, "Study");
+        assert!(state.doc.alarms.is_empty());
+        alerts.clear();
+        state.tick_alarms(end + 1, &mut alerts);
+        assert!(alerts.is_empty());
+    }
+
+    #[test]
+    fn repeat_alarm_advances_after_end_and_skips_stale_start() {
+        let start = boundary(8, 0);
+        let end = boundary(8, 2);
+        let mut state = engine();
+        state.doc.alarms.push(Alarm {
+            id: "repeat".into(), hour: 8, days: 127, fire_at: start, end_minute: Some(482),
+            remind_at_end: true, enabled: true, ..Alarm::default()
+        });
+        let mut alerts = vec![];
+        assert!(state.tick_alarms(end + 1, &mut alerts));
+        assert_eq!(alerts.len(), 1);
+        assert!(alerts[0].is_alarm_end());
+        let next = next_occurrence(end, 8, 0, 127).unwrap();
+        assert_eq!(next_alarm_event(&state.doc.alarms[0]), Some((next, AlarmPhase::Start)));
+        alerts.clear();
+        state.tick_alarms(next, &mut alerts);
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].alarm_occurrence, Some((next, AlarmPhase::Start)));
+        let next_end = state.doc.alarms[0].end_fire_at().unwrap();
+        alerts.clear();
+        state.tick_alarms(next_end + 301, &mut alerts);
+        assert!(alerts.is_empty());
+        assert!(!state.doc.alarms[0].start_processed);
+        assert!(state.doc.alarms[0].fire_at > next_end);
+    }
+
+    #[test]
+    fn legacy_end_time_is_display_only() {
+        let start = boundary(8, 0);
+        let old = format!(r#"{{"format":"TIMO.Native.v1","settings":{{}},"alarms":[{{"hour":8,"minute":0,"fireAt":{start},"endMinute":540,"enabled":true}}],"countdowns":[]}}"#);
+        let doc = parse(old.as_bytes()).unwrap();
+        assert_eq!(doc.alarms[0].end_minute, Some(540));
+        assert!(!doc.alarms[0].remind_at_end);
+        let mut state = Engine::new(doc, String::new());
+        let mut alerts = vec![];
+        state.tick_alarms(start, &mut alerts);
+        assert_eq!(alerts.len(), 1);
+        assert!(!alerts[0].is_alarm_end());
+        assert!(state.doc.alarms.is_empty());
     }
 
     #[test]
@@ -550,7 +698,7 @@ mod tests {
             engine.doc.alarms.push(Alarm { id: new_id(), fire_at: now + offset, enabled, ..Alarm::default() });
         }
         let alarms = engine.upcoming_alarms(now, 1800);
-        assert_eq!(alarms.len(), 2); assert_eq!(alarms[0].fire_at, now); assert_eq!(alarms[1].fire_at, now + 1800);
+        assert_eq!(alarms.len(), 2); assert_eq!(alarms[0].1, now); assert_eq!(alarms[1].1, now + 1800);
     }
 
     #[test]

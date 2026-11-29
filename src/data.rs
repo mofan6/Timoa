@@ -59,10 +59,22 @@ pub struct Alarm {
     pub minute: u32,
     pub days: u8,
     pub end_minute: Option<u32>,
+    pub remind_at_end: bool,
+    // fire_at stays anchored to the start of this occurrence until it is finished.
+    pub start_processed: bool,
     pub fire_at: i64,
     pub sound: i32,
     pub warn_before: bool,
     pub enabled: bool,
+}
+
+impl Alarm {
+    pub fn end_fire_at(&self) -> Option<i64> {
+        if !self.remind_at_end { return None; }
+        let end = self.end_minute?;
+        let date = Local.timestamp_opt(self.fire_at, 0).single()?.date_naive();
+        local_time(date, end / 60, end % 60).filter(|&at| at > self.fire_at)
+    }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -222,6 +234,7 @@ pub fn sanitize(mut doc: Document) -> Document {
         a.label = text(&a.label);
         a.sound = sound(a.sound);
         if a.end_minute.is_some_and(|e| e >= 1440 || e <= a.hour * 60 + a.minute) { a.end_minute = None; }
+        if a.end_minute.is_none() { a.remind_at_end = false; }
     }
     let mut ids = std::collections::HashSet::new();
     doc.countdowns.retain(|t| t.original_ms > 0 && t.original_ms <= 360_000_000 && (t.id.is_empty() || ids.insert(t.id.clone())));
@@ -281,7 +294,7 @@ pub fn parse(bytes: &[u8]) -> Result<Document, String> {
                 doc.alarms.push(Alarm { id: label(old, "Id"), label: label(old, "Label"),
                     hour: dt.hour(), minute: dt.minute(), days: 0, end_minute: None, fire_at,
                     sound: sound(number(old, "Sound", 0) as i32), warn_before: flag(old, "WarnBefore", false),
-                    enabled: flag(old, "Enabled", true) });
+                    enabled: flag(old, "Enabled", true), ..Alarm::default() });
             }
         }
     }
@@ -296,7 +309,7 @@ pub fn parse(bytes: &[u8]) -> Result<Document, String> {
                     hour: hour as u32, minute: minute as u32, days,
                     end_minute: field(old, "EndMinute").and_then(Value::as_u64).map(|v| v as u32),
                     fire_at, sound: sound(number(old, "Sound", 0) as i32),
-                    warn_before: flag(old, "WarnBefore", false), enabled: flag(old, "Enabled", true) });
+                    warn_before: flag(old, "WarnBefore", false), enabled: flag(old, "Enabled", true), ..Alarm::default() });
             }
         }
     }

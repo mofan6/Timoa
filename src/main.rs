@@ -12,7 +12,7 @@ use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::{cell::RefCell, collections::VecDeque, fs, rc::Rc, sync::{atomic::Ordering, mpsc}, time::{Duration, Instant}};
 use data::{Alarm, Document, Folders};
-use engine::{Alert, Engine};
+use engine::{AlarmPhase, Alert, Engine, next_alarm_event};
 
 slint::include_modules!();
 type Controller = Rc<RefCell<App>>;
@@ -93,10 +93,18 @@ fn alarm_row(alarm: &Alarm) -> AlarmRow {
         date.map(|v| i18n::date(v.date_naive())).unwrap_or_default()
     } else { data::days_label(alarm.days) };
     if let Some(end) = alarm.end_minute { detail += &i18n::message(&format!(" · 至 {:02}:{:02}", end / 60, end % 60)); }
+    if alarm.remind_at_end { detail.push_str(" · "); detail.push_str(i18n::t("结束时提醒")); }
     if alarm.warn_before { detail += i18n::t(" · 提前提醒"); }
     AlarmRow { id: alarm.id.clone().into(), label: if alarm.label.is_empty() { i18n::t("未命名闹钟").into() } else { alarm.label.clone().into() },
         time: format!("{:02}:{:02}", alarm.hour, alarm.minute).into(), detail: detail.into(),
         meta: if alarm.days == 0 { i18n::t("仅一次").into() } else { i18n::t("重复").into() }, enabled: alarm.enabled }
+}
+fn next_alarm_label(alarm: &Alarm, phase: AlarmPhase) -> String {
+    let label = if alarm.label.is_empty() { i18n::t("闹钟提醒") } else { &alarm.label };
+    if phase == AlarmPhase::End {
+        if alarm.label.is_empty() { i18n::t("计划结束").into() }
+        else { format!("{label} · {}", i18n::t("计划结束")) }
+    } else { label.into() }
 }
 impl App {
     fn relocalize(&mut self) {
@@ -322,8 +330,10 @@ impl App {
         }
         let upcoming = self.engine.upcoming_alarms(now.timestamp(), 1800);
         self.mini.set_upcoming_count(upcoming.len() as i32);
-        let mut upcoming_text = upcoming.iter().take(2).map(|alarm| format!("{:02}:{:02}  {}", alarm.hour, alarm.minute,
-            if alarm.label.is_empty() { i18n::t("闹钟提醒") } else { &alarm.label })).collect::<Vec<_>>().join(" · ");
+        let mut upcoming_text = upcoming.iter().take(2).filter_map(|&(alarm, at, phase)| {
+            let time = Local.timestamp_opt(at, 0).single()?;
+            Some(format!("{}  {}", time.format("%H:%M"), next_alarm_label(alarm, phase)))
+        }).collect::<Vec<_>>().join(" · ");
         if upcoming.len() > 2 { upcoming_text.push_str(&i18n::message(&format!(" · 共 {} 项提醒", upcoming.len()))); }
         self.mini.set_upcoming_text(upcoming_text.into());
         ui.set_import_notice(i18n::message(&self.import_notice).into());
@@ -347,14 +357,20 @@ impl App {
         let mut alarms = self.engine.doc.alarms.clone();
         alarms.sort_by_key(|a| (!a.enabled, a.fire_at));
         sync_model(&self.alarm_rows, alarms.iter().map(alarm_row).collect());
-        if let Some(alarm) = alarms.iter().filter(|a| a.enabled).min_by_key(|a| a.fire_at) {
-            ui.set_next_time(format!("{:02}:{:02}", alarm.hour, alarm.minute).into());
-            let when = Local.timestamp_opt(alarm.fire_at, 0).single().map(|d| {
+        if let Some((alarm, time, phase)) = alarms.iter().filter_map(|alarm| {
+            let (at, phase) = next_alarm_event(alarm)?;
+            Some((alarm, Local.timestamp_opt(at, 0).single()?, phase))
+        }).min_by_key(|(_, time, _)| *time) {
+            ui.set_next_time(time.format("%H:%M").to_string().into());
+            let when = {
+                let d = time;
                 if d.date_naive() == now.date_naive() { i18n::t("今天").into() }
                 else if d.date_naive() == now.date_naive() + chrono::Duration::days(1) { i18n::t("明天").into() }
                 else { i18n::date(d.date_naive()) }
-            }).unwrap_or_default();
-            ui.set_next_label(format!("{} · {}", when, if alarm.label.is_empty() { i18n::t("未命名闹钟") } else { &alarm.label }).into());
+            };
+            let label = if phase == AlarmPhase::Start && alarm.label.is_empty() { i18n::t("未命名闹钟").to_owned() }
+                else { next_alarm_label(alarm, phase) };
+            ui.set_next_label(format!("{when} · {label}").into());
         } else {
             ui.set_next_time("--:--".into());
             ui.set_next_label(i18n::t("添加一个闹钟，安排下一段时间").into());
@@ -432,6 +448,14 @@ impl App {
     fn receive_alerts(&mut self, alerts: Vec<Alert>) {
         // Sound is dispatched when a reminder becomes due, independently of the window queue.
         for alert in alerts {
+            if let Some((at, AlarmPhase::End)) = alert.alarm_occurrence {
+                // An unacknowledged start or warning for this occurrence must
+                // not block its own end reminder. Other reminders keep their order.
+                let same_start = |previous: &Alert| previous.id == alert.id
+                    && previous.alarm_occurrence == Some((at, AlarmPhase::Start));
+                self.alerts.retain(|previous| !same_start(previous));
+                if self.alert.as_ref().is_some_and(same_start) { self.close_alert(); }
+            }
             if alert.sound > 0 {
                 self.stop_preview();
                 let folders = self.folders.clone();
@@ -610,7 +634,7 @@ fn present_alert(controller: &Controller) {
     ui.set_clock_chime(false);
     ui.set_heading(i18n::t(&alert.title).into());
     ui.set_label(if alert.default_label { i18n::t(&alert.label).into() } else { alert.label.clone().into() });
-    ui.set_warning(alert.warning); ui.set_countdown(alert.countdown);
+    ui.set_warning(alert.warning); ui.set_countdown(alert.countdown); ui.set_end_reminder(alert.is_alarm_end());
     {
         let mut app = controller.borrow_mut();
         app.alert = Some(alert); app.refresh_alert_options();
@@ -661,6 +685,7 @@ fn present_clock_alert(controller: &Controller) {
 fn start_quick_round(controller: &Controller, seconds: u64) {
     let mut state = controller.borrow_mut();
     let Some(alert) = &state.alert else { return; };
+    if alert.is_alarm_end() { return; }
     let alert = alert.clone();
     let seconds = seconds.clamp(1, 5999);
     if alert.countdown {
@@ -671,7 +696,7 @@ fn start_quick_round(controller: &Controller, seconds: u64) {
     } else {
         let when = Local::now() + chrono::Duration::seconds(seconds as i64);
         state.engine.put_alarm(Alarm { id: data::new_id(), label: alert.label, hour: when.hour(), minute: when.minute(),
-            days: 0, end_minute: None, fire_at: when.timestamp(), sound: alert.sound, warn_before: false, enabled: true });
+            fire_at: when.timestamp(), sound: alert.sound, enabled: true, ..Alarm::default() });
     }
     state.close_alert(); state.commit(); state.refresh();
 }
@@ -694,6 +719,7 @@ fn open_editor(controller: &Controller, id: Option<String>) {
     let end = alarm.as_ref().and_then(|a| a.end_minute);
     ui.set_editor_use_end(end.is_some()); ui.set_editor_end_hour(end.map(|e| e / 60).unwrap_or((hour + 1).min(23)) as i32);
     ui.set_editor_end_minute(end.map(|e| e % 60).unwrap_or(minute) as i32);
+    ui.set_editor_remind_at_end(alarm.as_ref().is_some_and(|a| a.remind_at_end));
     ui.set_editor_warn_before(alarm.as_ref().is_some_and(|a| a.warn_before));
     ui.set_editor_error_message("".into()); ui.set_pending_delete_id("".into());
     app.editor = Some(Editor { id, days }); ui.set_editor_visible(true);
@@ -706,10 +732,16 @@ fn save_editor(controller: &Controller) {
     let hour = ui.get_editor_hour().clamp(0, 23) as u32; let minute = ui.get_editor_minute().clamp(0, 59) as u32;
     let days = if ui.get_editor_repeat_index() == 0 { 0 } else { editor.days };
     if ui.get_editor_repeat_index() != 0 && days == 0 { ui.set_editor_error_message(i18n::t("请至少选择一个重复日期。").into()); return; }
+    let existing = editor.id.as_ref().and_then(|id| app.engine.doc.alarms.iter().find(|a| &a.id == id));
     let now = Local::now().timestamp();
     let fire_at = if days == 0 {
         let Ok(date) = NaiveDate::parse_from_str(ui.get_editor_date().as_str(), "%Y-%m-%d") else { ui.set_editor_error_message(i18n::t("日期格式为 YYYY-MM-DD，例如 2026-10-16。").into()); return; };
-        match data::local_time(date, hour, minute) { Some(t) if t > now => t, _ => { ui.set_editor_error_message(i18n::t("请选择将来的日期与时间。").into()); return; } }
+        let active = existing.filter(|a| a.start_processed && a.days == 0 && a.hour == hour && a.minute == minute
+            && Local.timestamp_opt(a.fire_at, 0).single().is_some_and(|start| start.date_naive() == date));
+        if let Some(alarm) = active { alarm.fire_at }
+        else { match data::local_time(date, hour, minute) { Some(t) if t > now => t, _ => { ui.set_editor_error_message(i18n::t("请选择将来的日期与时间。").into()); return; } } }
+    } else if let Some(alarm) = existing.filter(|a| a.start_processed && a.days == days && a.hour == hour && a.minute == minute) {
+        alarm.fire_at
     } else { match data::next_occurrence(now, hour, minute, days) { Some(t) => t, None => { ui.set_editor_error_message(i18n::t("无法安排这个时间，请重新选择。").into()); return; } } };
     let end_minute = if ui.get_editor_use_end() {
         let end = ui.get_editor_end_hour() as u32 * 60 + ui.get_editor_end_minute() as u32;
@@ -719,8 +751,10 @@ fn save_editor(controller: &Controller) {
     let selected_sound = app.sound_choice(ui.get_editor_sound_index());
     if !app.sound_exists(selected_sound) { ui.set_editor_error_message(i18n::t("请先在设置中导入自定义提示音。").into()); return; }
     let id = editor.id.clone().unwrap_or_else(data::new_id);
-    let enabled = app.engine.doc.alarms.iter().find(|a| a.id == id).map(|a| a.enabled).unwrap_or(true);
+    let enabled = existing.is_none_or(|a| a.enabled);
+    let start_processed = existing.is_some_and(|a| a.start_processed && a.fire_at == fire_at);
     let alarm = Alarm { id, label: data::text(ui.get_editor_label().as_str()), hour, minute, days, end_minute, fire_at,
+        remind_at_end: end_minute.is_some() && ui.get_editor_remind_at_end(), start_processed,
         sound: selected_sound, warn_before: ui.get_editor_warn_before(), enabled };
     app.engine.put_alarm(alarm); app.editor = None; app.commit(); app.refresh(); ui.set_editor_visible(false);
 }

@@ -1,3 +1,13 @@
+# Timoa 1.3.3 · 2026-11-29
+
+- 闹钟计划新增「结束时提醒」。设置结束时间并开启该选项后，开始和结束各提醒一次，结束时沿用所选提示音。
+- 开始后重启 Timoa 仍会保留待触发的结束提醒。已有计划及旧版备份的结束时间继续显示，结束提醒默认关闭。
+- 同一计划的开始弹窗仍打开时，结束提醒会接替它。下一项安排和精简悬浮窗会显示即将到来的结束提醒。
+
+English: Optional reminders at the end of an alarm's scheduled time range. End reminders use the selected sound and survive a restart after the start has been processed. Existing plans and older backups keep their displayed end times and have end reminders disabled by default.
+
+---
+
 # Timoa 1.3.2 · 2026-11-22
 
 - 修复部分情况下点击“再来一轮”后，提醒窗口空白、无法正常关闭的问题。
