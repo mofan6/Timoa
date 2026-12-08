@@ -530,16 +530,23 @@ where for<'a> Theme<'a>: slint::Global<'a, C> {
 
 fn show_owned<C: ComponentHandle + 'static>(window: &C, parent: Option<&slint::Window>) -> Result<(), slint::PlatformError>
 where for<'a> Theme<'a>: slint::Global<'a, C> {
-    window.show()?;
+    // A hidden or minimized parent must not become the owner: Windows hides
+    // owned windows together with their owner, and reports off-screen coords
+    // (-32000) that would park the reminder where the user cannot see it.
+    let parent = parent.filter(|parent| native::visible(parent));
     let owner = parent.and_then(native::hwnd);
+    window.show()?;
     apply_native_theme(window, owner);
     if let Some(parent) = parent {
-        {
-            let position = parent.position();
-            let owner_size = parent.size(); let size = window.window().size();
-            window.window().set_position(slint::PhysicalPosition::new(position.x + (owner_size.width as i32 - size.width as i32) / 2,
-                position.y + (owner_size.height as i32 - size.height as i32) / 2));
-        }
+        let position = parent.position();
+        let owner_size = parent.size(); let size = window.window().size();
+        window.window().set_position(slint::PhysicalPosition::new(position.x + (owner_size.width as i32 - size.width as i32) / 2,
+            position.y + (owner_size.height as i32 - size.height as i32) / 2));
+    } else {
+        // Tray mode: no visible owner. Center on the primary monitor and
+        // reassert after the first layout pass, since winit can apply a
+        // stale off-screen position while mapping the native window.
+        native::center_on_primary(window.window());
     }
     window.window().request_redraw();
     let weak = window.as_weak();
@@ -549,6 +556,7 @@ where for<'a> Theme<'a>: slint::Global<'a, C> {
         if let Some(window) = weak.upgrade() {
             if window.window().is_visible() {
                 apply_native_theme(&window, owner);
+                if owner.is_none() { native::center_on_primary(window.window()); }
                 window.window().request_redraw();
             }
         }
