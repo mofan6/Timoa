@@ -7,6 +7,8 @@ mod i18n;
 mod shortcuts;
 mod stats;
 mod swatch_artwork;
+#[cfg(test)]
+mod popup_tests;
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone, Timelike};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -41,9 +43,7 @@ struct App {
     confirm: Option<(ConfirmWindow, Confirmation)>,
     about: Option<AboutWindow>,
     alerts: VecDeque<Alert>,
-    // One reminder window, created on first use and then reused. A Slint window
-    // owns a full render surface and scene graph, so allocating a fresh one per
-    // reminder both spikes memory and fragments the allocator.
+    // Each active reminder owns its Slint surface until dismissal.
     alert_ui: Option<AlertWindow>,
     alert_ui_generation: u64,
     alert: Option<Alert>,
@@ -137,20 +137,20 @@ impl App {
             native::configure_chrome(ui.window(), false);
             ui.global::<Theme>().set_dark(dark); ui.global::<Theme>().set_variant(variant);
             ui.set_theme_index(self.engine.doc.settings.theme); ui.set_color_theme(variant);
-            apply_native_theme(&ui, None);
+            apply_native_theme(&ui);
             ui.window().request_redraw();
         }
         self.mini.global::<Theme>().set_dark(dark); self.mini.global::<Theme>().set_variant(variant);
         native::configure_chrome(self.mini.window(), true);
-        apply_native_theme(&self.mini, None);
+        apply_native_theme(&self.mini);
         self.mini.window().request_redraw();
-        if let Some((ui, _)) = &self.confirm { ui.global::<Theme>().set_dark(dark); ui.global::<Theme>().set_variant(variant); apply_native_theme(ui, None); }
+        if let Some((ui, _)) = &self.confirm { ui.global::<Theme>().set_dark(dark); ui.global::<Theme>().set_variant(variant); apply_native_theme(ui); }
         if let Some(ui) = &self.alert_ui {
             if self.alert.is_some() || self.clock_alert.is_some() {
-                ui.global::<Theme>().set_dark(dark); ui.global::<Theme>().set_variant(variant); apply_native_theme(ui, None);
+                ui.global::<Theme>().set_dark(dark); ui.global::<Theme>().set_variant(variant); apply_native_theme(ui);
             }
         }
-        if let Some(ui) = &self.about { ui.global::<Theme>().set_dark(dark); ui.global::<Theme>().set_variant(variant); apply_native_theme(ui, None); }
+        if let Some(ui) = &self.about { ui.global::<Theme>().set_dark(dark); ui.global::<Theme>().set_variant(variant); apply_native_theme(ui); }
     }
     fn set_compact(&mut self, compact: bool) {
         self.commit(); self.compact = compact; self.refresh();
@@ -161,7 +161,7 @@ impl App {
                     native::place_mini(self.mini.window(), ui.window()); self.mini_positioned = true;
                 }
                 let _ = self.mini.show(); let _ = ui.hide();
-                apply_native_theme(&self.mini, None);
+                apply_native_theme(&self.mini);
             } else {
                 native::show(ui.window()); let _ = self.mini.hide();
             }
@@ -520,47 +520,37 @@ impl App {
     }
 }
 
-fn apply_native_theme<C: ComponentHandle>(window: &C, owner: Option<windows_sys::Win32::Foundation::HWND>)
+fn apply_native_theme<C: ComponentHandle>(window: &C)
 where for<'a> Theme<'a>: slint::Global<'a, C> {
     let theme = window.global::<Theme>();
-    native::theme_frame(window.window(), owner, native::FramePalette {
+    native::theme_frame(window.window(), native::FramePalette {
         dark: theme.get_dark(), caption: theme.get_bg(), text: theme.get_text(), border: theme.get_line(),
     });
 }
 
-fn show_owned<C: ComponentHandle + 'static>(window: &C, parent: Option<&slint::Window>) -> Result<(), slint::PlatformError>
+fn show_popup<C: ComponentHandle + 'static, P: ComponentHandle + 'static>(
+    window: &C, parent: Option<&P>, parent_is_owner: bool,
+) -> Result<(), slint::PlatformError>
 where for<'a> Theme<'a>: slint::Global<'a, C> {
-    // A hidden or minimized parent must not become the owner: Windows hides
-    // owned windows together with their owner, and reports off-screen coords
-    // (-32000) that would park the reminder where the user cannot see it.
-    let parent = parent.filter(|parent| native::visible(parent));
-    let owner = parent.and_then(native::hwnd);
-    window.show()?;
-    apply_native_theme(window, owner);
-    if let Some(parent) = parent {
-        let position = parent.position();
-        let owner_size = parent.size(); let size = window.window().size();
-        window.window().set_position(slint::PhysicalPosition::new(position.x + (owner_size.width as i32 - size.width as i32) / 2,
-            position.y + (owner_size.height as i32 - size.height as i32) / 2));
-    } else {
-        // Tray mode: no visible owner. Center on the primary monitor and
-        // reassert after the first layout pass, since winit can apply a
-        // stale off-screen position while mapping the native window.
-        native::center_on_primary(window.window());
-    }
-    window.window().request_redraw();
-    let weak = window.as_weak();
-    slint::Timer::single_shot(Duration::from_millis(10), move || {
-        // Read the live palette again: a theme change before this callback must
-        // not restore the colors captured when the popup was first opened.
-        if let Some(window) = weak.upgrade() {
-            if window.window().is_visible() {
-                apply_native_theme(&window, owner);
-                if owner.is_none() { native::center_on_primary(window.window()); }
-                window.window().request_redraw();
-            }
+    use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+
+    let popup = window.as_weak();
+    let parent = parent.map(ComponentHandle::as_weak);
+    let mut placed = false;
+    // A show request can be queued before Winit creates and sizes the HWND.
+    // Place the real window before its first paint, using the parent's live state.
+    window.window().on_winit_window_event(move |window, event| {
+        if !placed && window.is_visible() && matches!(event, WindowEvent::RedrawRequested) {
+            placed = true;
+            let parent = parent.as_ref().and_then(slint::Weak::upgrade);
+            native::place_popup(window, parent.as_ref().map(ComponentHandle::window), parent_is_owner);
+            if let Some(popup) = popup.upgrade() { apply_native_theme(&popup); }
         }
+        EventResult::Propagate
     });
+    window.show()?;
+    apply_native_theme(window);
+    window.window().request_redraw();
     Ok(())
 }
 
@@ -617,7 +607,9 @@ fn show_alert_window(controller: &Controller, ui: &AlertWindow) -> Result<(), sl
     let (compact, mini) = { let state = controller.borrow(); (state.compact, state.mini.clone_strong()) };
     // Native show/position operations can dispatch events synchronously. Do not
     // hold an App RefCell borrow while entering the window system.
-    show_owned(ui, if compact { Some(mini.window()) } else { parent.as_ref().map(|main| main.window()) })
+    // Windows hides owned popups when their owner is minimized. Reminders must
+    // stay visible if the user minimizes or closes the main window afterward.
+    if compact { show_popup(ui, Some(&mini), false) } else { show_popup(ui, parent.as_ref(), false) }
 }
 
 fn present_alert(controller: &Controller) {
@@ -852,8 +844,10 @@ fn confirm(controller: &Controller, action: Confirmation) {
         if !imported { state.commit(); } state.refresh();
     } });
     controller.borrow_mut().confirm = Some((ui.clone_strong(), action));
-    if let Err(error) = show_owned(&ui, parent.as_ref().map(|p| p.window())) {
-        controller.borrow().folders.log(&format!("Show confirmation: {error}"));
+    if let Err(error) = show_popup(&ui, parent.as_ref(), true) {
+        let mut app = controller.borrow_mut();
+        app.confirm = None;
+        app.folders.log(&format!("Show confirmation: {error}"));
     }
 }
 
@@ -935,8 +929,10 @@ fn about(controller: &Controller) {
         if fs::write(&path, text.as_bytes()).is_ok() { native::open(&path); }
     } });
     controller.borrow_mut().about = Some(ui.clone_strong());
-    if let Err(error) = show_owned(&ui, parent.as_ref().map(|p| p.window())) {
-        controller.borrow().folders.log(&format!("Show about window: {error}"));
+    if let Err(error) = show_popup(&ui, parent.as_ref(), true) {
+        let mut app = controller.borrow_mut();
+        app.about = None;
+        app.folders.log(&format!("Show about window: {error}"));
     }
 }
 

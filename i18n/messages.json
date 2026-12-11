@@ -339,9 +339,17 @@
     "週日",
     "Sun"
   ],
-  "设置结束时间": [
-    "設定結束時間",
-    "Set end time"
+  "计划结束时间": [
+    "計畫結束時間",
+    "Plan end time"
+  ],
+  "结束时再提醒一次": [
+    "結束時再提醒一次",
+    "One extra reminder at the end"
+  ],
+  "每次提醒只播放一次提示音。": [
+    "每次提醒只播放一次提示音。",
+    "The sound plays once per reminder."
   ],
   "结束时提醒": [
     "結束時提醒",

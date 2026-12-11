@@ -71,15 +71,15 @@ component AlarmEditor inherits Rectangle {
         }
         HorizontalLayout {
             height: 36px; spacing: 10px;
-            Text { text: @tr("设置结束时间"); color: Theme.muted; vertical-alignment: center; }
-            VerticalLayout { width: 42px; alignment: center; Toggle { checked: root.use-end; label: @tr("设置结束时间"); toggled => { root.use-end = !root.use-end; } } }
+            Text { text: @tr("计划结束时间"); color: Theme.muted; vertical-alignment: center; }
+            VerticalLayout { width: 42px; alignment: center; Toggle { checked: root.use-end; label: @tr("计划结束时间"); toggled => { root.use-end = !root.use-end; } } }
         }
         if root.use-end: TimePicker { hour <=> root.end-hour; minute <=> root.end-minute; height: 44px; }
         if root.use-end: HorizontalLayout {
             height: 36px;
-            Text { text: @tr("结束时提醒"); color: Theme.muted; vertical-alignment: center; }
+            Text { text: @tr("结束时再提醒一次"); color: Theme.muted; vertical-alignment: center; }
             VerticalLayout { width: 42px; alignment: center; Toggle {
-                checked: root.remind-at-end; label: @tr("结束时提醒");
+                checked: root.remind-at-end; label: @tr("结束时再提醒一次");
                 toggled => { root.remind-at-end = !root.remind-at-end; }
             } }
         }
@@ -88,6 +88,7 @@ component AlarmEditor inherits Rectangle {
             Text { text: @tr("提示音"); color: Theme.muted; width: 48px; vertical-alignment: center; }
             SelectBox { choices: root.sounds; selected <=> root.sound-index; previewable: true; sound-available: root.sound-available; playing-index: root.preview-index; preview(index) => { root.preview-sound(index); } }
         }
+        Text { text: @tr("每次提醒只播放一次提示音。"); color: Theme.muted; font-size: Typography.caption-size; wrap: word-wrap; }
         HorizontalLayout {
             height: 36px;
             Text { text: @tr("提前 5 分钟提醒"); color: Theme.muted; vertical-alignment: center; }
@@ -972,7 +973,7 @@ export component MiniWindow inherits Window {
 
 export component AlertWindow inherits Window {
     title: @tr("Timoa 提醒"); width: 360px;
-    height: (root.clock-chime ? 132px : root.warning || root.end-reminder ? 146px : 192px) + alert-message.preferred-height;
+    height: (root.clock-chime ? 132px : root.warning || root.end-reminder ? 146px : 192px) + min(alert-message.preferred-height, 90px);
     background: Theme.bg; default-font-family: Typography.body-family;
     icon: @image-url("../assets/logo.svg");
     always-on-top: true;
@@ -986,7 +987,7 @@ export component AlertWindow inherits Window {
     callback dismiss(); callback quick-round(int); callback restart();
     VerticalLayout { padding: 22px; spacing: 14px;
         EmphasisText { text: root.heading; color: Theme.accent-text; font-size: 24px; height: 34px; }
-        alert-message := Text { text: root.label; color: Theme.text; font-size: 15px; wrap: word-wrap; vertical-stretch: 0; }
+        alert-message := Text { text: root.label; color: Theme.text; font-size: 15px; wrap: word-wrap; overflow: elide; max-height: 90px; vertical-stretch: 0; }
         if !root.warning && !root.clock-chime && !root.end-reminder: HorizontalLayout { spacing: 8px; height: 32px;
             for value[index] in root.quick-labels: ActionButton {
                 label: value; quiet: true; preferred-height: 32px; min-height: 28px; text-size: 12px;

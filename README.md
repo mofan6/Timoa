@@ -13,12 +13,12 @@
 
 ## 下载与使用
 
-当前版本 **1.3.3**。按处理器架构提供 x64 与 x86，两者共用全部功能和页面。
+当前版本 **1.3.4**。按处理器架构提供 x64 与 x86，两者共用全部功能和页面。
 
 | 架构 | 便携版 | 安装包 |
 | --- | --- | --- |
-| 64 位 x64 | [Timoa-1.3.3-windows-x64.exe](https://github.com/mofan6/Timoa/releases/download/v1.3.3/Timoa-1.3.3-windows-x64.exe) | [Timoa-1.3.3-windows-x64-setup.exe](https://github.com/mofan6/Timoa/releases/download/v1.3.3/Timoa-1.3.3-windows-x64-setup.exe) |
-| 32 位 x86 | [Timoa-1.3.3-windows-x86.exe](https://github.com/mofan6/Timoa/releases/download/v1.3.3/Timoa-1.3.3-windows-x86.exe) | [Timoa-1.3.3-windows-x86-setup.exe](https://github.com/mofan6/Timoa/releases/download/v1.3.3/Timoa-1.3.3-windows-x86-setup.exe) |
+| 64 位 x64 | [Timoa-1.3.4-windows-x64.exe](https://github.com/mofan6/Timoa/releases/download/v1.3.4/Timoa-1.3.4-windows-x64.exe) | [Timoa-1.3.4-windows-x64-setup.exe](https://github.com/mofan6/Timoa/releases/download/v1.3.4/Timoa-1.3.4-windows-x64-setup.exe) |
+| 32 位 x86 | [Timoa-1.3.4-windows-x86.exe](https://github.com/mofan6/Timoa/releases/download/v1.3.4/Timoa-1.3.4-windows-x86.exe) | [Timoa-1.3.4-windows-x86-setup.exe](https://github.com/mofan6/Timoa/releases/download/v1.3.4/Timoa-1.3.4-windows-x86-setup.exe) |
 
 目标系统为 Windows 7 SP1、8、8.1、10、11。x86 需要 SSE2，可通过 WOW64 在 x64 Windows 上运行；没有单独的 Windows 11 32 位系统。无需另装 .NET、VC++、Java 或 WebView2。
 
@@ -34,7 +34,7 @@
 - **手机式时间选择**：点击时间数字，用鼠标滚轮、上下拖动或方向键选择时间。
 - **单一专注与正计时**：在更多设置中按需开启，默认关闭；正计时与倒计时自动互斥并保留进度。
 - **精简悬浮窗**：显示当前计时与未来 30 分钟内的闹钟，支持置顶、拖动和从边缘调整大小。
-- **闹钟与每周计划**：单次、每天、工作日、周末或自定义重复；支持设置结束时间、结束时提醒和提前五分钟提醒。
+- **闹钟与每周计划**：支持单次、每天、工作日、周末或自定义重复。可设置计划结束时间，并选择在结束时额外提醒一次。也可在开始前五分钟提醒。每次提醒的提示音只播放一遍。
 - **提示音管理**：内置八段提示音，含《花火大会》《黄昏之时》，两段音乐均做 0.8 秒淡入淡出；可导入多段自定义音频，逐个试听、选择和删除。支持 MP3、FLAC、M4A、OGG、WAV 等常见非加密音频格式，离线转换。
 - **自动循环与下一轮快捷时长**：可设置轮次间隔和三个快捷时长；倒计时及精简窗显示预计结束时间，完成提醒支持快捷开启下一轮。
 - **每日与总专注时长**：一周页展示每日完成时长、轮次和小时分布，以每小时 60 分钟为满格；暂停时间不计入，原有累计总时长保留。

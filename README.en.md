@@ -13,12 +13,12 @@
 
 ## Download
 
-Version **1.3.3**. One source tree provides x64 and x86 builds with the same features and declarative UI.
+Version **1.3.4**. One source tree provides x64 and x86 builds with the same features and declarative UI.
 
 | Architecture | Portable EXE | Installer |
 | --- | --- | --- |
-| x64 | [Timoa-1.3.3-windows-x64.exe](https://github.com/mofan6/Timoa/releases/download/v1.3.3/Timoa-1.3.3-windows-x64.exe) | [Timoa-1.3.3-windows-x64-setup.exe](https://github.com/mofan6/Timoa/releases/download/v1.3.3/Timoa-1.3.3-windows-x64-setup.exe) |
-| x86 | [Timoa-1.3.3-windows-x86.exe](https://github.com/mofan6/Timoa/releases/download/v1.3.3/Timoa-1.3.3-windows-x86.exe) | [Timoa-1.3.3-windows-x86-setup.exe](https://github.com/mofan6/Timoa/releases/download/v1.3.3/Timoa-1.3.3-windows-x86-setup.exe) |
+| x64 | [Timoa-1.3.4-windows-x64.exe](https://github.com/mofan6/Timoa/releases/download/v1.3.4/Timoa-1.3.4-windows-x64.exe) | [Timoa-1.3.4-windows-x64-setup.exe](https://github.com/mofan6/Timoa/releases/download/v1.3.4/Timoa-1.3.4-windows-x64-setup.exe) |
+| x86 | [Timoa-1.3.4-windows-x86.exe](https://github.com/mofan6/Timoa/releases/download/v1.3.4/Timoa-1.3.4-windows-x86.exe) | [Timoa-1.3.4-windows-x86-setup.exe](https://github.com/mofan6/Timoa/releases/download/v1.3.4/Timoa-1.3.4-windows-x86-setup.exe) |
 
 Targets Windows 7 SP1, 8, 8.1, 10 and 11. x86 requires SSE2 and also runs through WOW64 on x64 Windows. Windows 11 has no x86 OS edition. No separate .NET, VC++, Java or WebView2 runtime installation is required.
 
@@ -32,7 +32,7 @@ Keep the portable EXE in a permanent location before enabling startup. Exit an o
 - Phone-style time wheels controlled with the mouse wheel, dragging or arrow keys.
 - Optional Single focus and Stopwatch modes, both off by default. Starting or resuming either stopwatch or countdown pauses the other and preserves progress.
 - A resizable, always-on-top mini window showing the active timer and alarms due within 30 minutes.
-- One-time and recurring alarms, weekday/weekend/custom schedules, end times, optional end reminders and five-minute warnings.
+- One-time and recurring alarms with weekday, weekend and custom schedules. Set a plan end time, add an optional reminder at the end, or enable a warning five minutes before the start. The sound plays once per reminder.
 - Eight built-in sounds, including Fireworks Festival and At Twilight with 0.8-second fade-ins and fade-outs, and multiple custom sounds with individual preview and removal. Import common unencrypted MP3, FLAC, M4A, OGG, WAV and other audio files with offline conversion.
 - Automatic countdown loops with adjustable breaks and three customizable next-round presets. Expected finish time is shown in countdown cards and the mini window.
 - Daily completed focus duration, rounds and hourly charts with a fixed 60-minute scale, plus persistent lifetime totals. Paused time is excluded.

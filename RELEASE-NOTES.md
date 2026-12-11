@@ -1,3 +1,14 @@
+# Timoa 1.3.4 · 2026-12-12
+
+- 修复托盘模式或主窗口最小化时，提醒弹窗可能空白或出现在屏幕外的问题。
+- 提醒打开后，主窗口最小化也能继续看到提醒。切换主题时，「关于」和确认弹窗仍跟随主窗口。
+- 超长的闹钟或倒计时名称会在提醒里省略显示，确保操作按钮可见。
+- 闹钟编辑器明确说明，每次提醒只播放一次提示音，可以在计划结束时额外提醒一次。
+
+English: Keep reminders visible in tray mode and when the main window is minimized. Preserve dialog ownership across theme changes, keep actions accessible with long reminder names, and clarify the optional end reminder and one playback per alert.
+
+---
+
 # Timoa 1.3.3 · 2026-11-29
 
 - 闹钟计划新增「结束时提醒」。设置结束时间并开启该选项后，开始和结束各提醒一次，结束时沿用所选提示音。

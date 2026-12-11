@@ -126,9 +126,6 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
     }
 }
 
-pub fn visible(window: &slint::Window) -> bool {
-    hwnd(window).is_some_and(|hwnd| unsafe { IsWindowVisible(hwnd) != 0 })
-}
 pub fn hwnd(window: &slint::Window) -> Option<HWND> {
     use raw_window_handle::HasWindowHandle;
     let provider = window.window_handle();
@@ -146,7 +143,7 @@ fn color_ref(color: slint::Color) -> u32 {
     // Windows COLORREF is 0x00BBGGRR, unlike Slint's ARGB representation.
     color.red() as u32 | (color.green() as u32) << 8 | (color.blue() as u32) << 16
 }
-pub fn theme_frame(window: &slint::Window, owner: Option<HWND>, palette: FramePalette) {
+pub fn theme_frame(window: &slint::Window, palette: FramePalette) {
     let Some(hwnd) = hwnd(window) else { return; };
     unsafe {
         let dark: i32 = palette.dark as i32;
@@ -163,13 +160,6 @@ pub fn theme_frame(window: &slint::Window, owner: Option<HWND>, palette: FramePa
         DwmSetWindowAttribute(hwnd, 35, (&color as *const u32).cast(), 4);
         DwmSetWindowAttribute(hwnd, 34, (&border as *const u32).cast(), 4);
         DwmSetWindowAttribute(hwnd, 33, (&corner as *const i32).cast(), 4);
-        // Windows hides an owned window together with its owner. Timoa runs
-        // from the tray with the main window hidden, so an owned reminder
-        // would be shown by Slint and immediately hidden again by Windows.
-        // Clear a stale owner as well: reminder windows are recreated for
-        // each alert but can still inherit an owner from an earlier showing.
-        let owner = owner.filter(|owner| IsWindowVisible(*owner) != 0);
-        SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner.map_or(std::ptr::null_mut(), |owner| owner as _) as _);
     }
 }
 pub fn show(window: &slint::Window) {
@@ -298,17 +288,40 @@ pub fn pointer_position(window: &slint::Window) -> Option<slint::LogicalPosition
     }
 }
 
-/// Center a window on the primary monitor's work area, used when a popup has
-/// no visible owner (tray mode) and may carry an off-screen position.
-pub fn center_on_primary(window: &slint::Window) {
+pub fn place_popup(window: &slint::Window, parent: Option<&slint::Window>, parent_is_owner: bool) {
+    let Some(popup) = hwnd(window) else { return; };
     unsafe {
-        let mut info: MONITORINFO = std::mem::zeroed(); info.cbSize = std::mem::size_of_val(&info) as u32;
-        let monitor = MonitorFromWindow(std::ptr::null_mut(), MONITOR_DEFAULTTOPRIMARY);
+        let visible_parent = parent.and_then(hwnd).and_then(|parent| {
+            let mut rect = RECT::default();
+            // IsWindowVisible tests the visible style, which minimized windows retain.
+            (IsWindowVisible(parent) != 0 && IsIconic(parent) == 0 && GetWindowRect(parent, &mut rect) != 0)
+                .then_some((parent, rect))
+        });
+        let parent_hwnd = visible_parent.map_or(std::ptr::null_mut(), |(hwnd, _)| hwnd);
+        let owner = if parent_is_owner { parent_hwnd } else { std::ptr::null_mut() };
+        if GetWindow(popup, GW_OWNER) != owner {
+            SetWindowLongPtrW(popup, GWLP_HWNDPARENT, owner as _);
+        }
+
+        let monitor = if parent_hwnd.is_null() {
+            MonitorFromWindow(parent_hwnd, MONITOR_DEFAULTTOPRIMARY)
+        } else {
+            MonitorFromWindow(parent_hwnd, MONITOR_DEFAULTTONEAREST)
+        };
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
         if GetMonitorInfoW(monitor, &mut info) == 0 { return; }
-        let size = window.size();
-        let x = info.rcWork.left + (info.rcWork.right - info.rcWork.left - size.width as i32) / 2;
-        let y = info.rcWork.top + (info.rcWork.bottom - info.rcWork.top - size.height as i32) / 2;
-        window.set_position(slint::PhysicalPosition::new(x, y));
+        let mut popup_rect = RECT::default();
+        if GetWindowRect(popup, &mut popup_rect) == 0 { return; }
+        let work = info.rcWork;
+        let anchor = visible_parent.map_or(work, |(_, rect)| rect);
+        let width = popup_rect.right - popup_rect.left;
+        let height = popup_rect.bottom - popup_rect.top;
+        let x = (anchor.left + (anchor.right - anchor.left - width) / 2)
+            .clamp(work.left, (work.right - width).max(work.left));
+        let y = (anchor.top + (anchor.bottom - anchor.top - height) / 2)
+            .clamp(work.top, (work.bottom - height).max(work.top));
+        SetWindowPos(popup, std::ptr::null_mut(), x, y, 0, 0,
+            SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
     }
 }
 
