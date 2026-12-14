@@ -30,6 +30,7 @@ component AlarmEditor inherits Rectangle {
     in property<[bool]> selected-days;
     in-out property<bool> use-end;
     in-out property<bool> remind-at-end;
+    in property<bool> repeat-sound;
     in-out property<int> end-hour;
     in-out property<int> end-minute;
     in-out property<bool> warn-before;
@@ -88,7 +89,13 @@ component AlarmEditor inherits Rectangle {
             Text { text: @tr("提示音"); color: Theme.muted; width: 48px; vertical-alignment: center; }
             SelectBox { choices: root.sounds; selected <=> root.sound-index; previewable: true; sound-available: root.sound-available; playing-index: root.preview-index; preview(index) => { root.preview-sound(index); } }
         }
-        Text { text: @tr("每次提醒只播放一次提示音。"); color: Theme.muted; font-size: Typography.caption-size; wrap: word-wrap; }
+        Text {
+            text: root.sound-index == 0 ? @tr("静音时只弹窗。")
+                : !root.repeat-sound ? @tr("每次提醒只播放一次提示音。")
+                : root.use-end ? @tr("每 10 秒重播一次，直到关闭提醒或计划结束。")
+                : @tr("每 10 秒重播一次，直到关闭提醒。");
+            color: Theme.muted; font-size: Typography.caption-size; wrap: word-wrap;
+        }
         HorizontalLayout {
             height: 36px;
             Text { text: @tr("提前 5 分钟提醒"); color: Theme.muted; vertical-alignment: center; }
@@ -109,8 +116,10 @@ export component MainWindow inherits Window {
     in property<[string]> alarm-names;
     in property<bool> hourly-chime;
     in property<bool> half-hour-chime;
+    in property<bool> repeat-sound;
     callback change-hourly-chime();
     callback change-half-hour-chime();
+    callback change-repeat-sound();
     callback delete-name(int, string);
     private property<bool> name-history-open: false;
     private property<int> name-history-kind: 0;
@@ -540,6 +549,7 @@ export component MainWindow inherits Window {
             sound-index <=> root.editor-sound-index; repeat-index <=> root.editor-repeat-index;
             selected-days: root.editor-selected-days; use-end <=> root.editor-use-end;
             remind-at-end <=> root.editor-remind-at-end;
+            repeat-sound: root.repeat-sound;
             end-hour <=> root.editor-end-hour; end-minute <=> root.editor-end-minute;
             warn-before <=> root.editor-warn-before; error-message: root.editor-error-message;
             has-custom: root.has-custom; preview-index: root.preview-index;
@@ -813,6 +823,14 @@ export component MainWindow inherits Window {
                             Rectangle { height: 1px; background: Theme.line; }
                             HorizontalLayout { height: 34px; spacing: 8px;
                                 HorizontalLayout { spacing: 8px; alignment: start;
+                                    Text { text: @tr("重复播放提示音"); color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                                    VerticalLayout { width: 30px; alignment: center; InfoTip { hint-hover(visible) => { root.info-hint(6, visible); } } }
+                                }
+                                VerticalLayout { width: 42px; alignment: center; Toggle { checked: root.repeat-sound; label: @tr("重复播放提示音"); toggled => { root.change-repeat-sound(); } } }
+                            }
+                            Rectangle { height: 1px; background: Theme.line; }
+                            HorizontalLayout { height: 34px; spacing: 8px;
+                                HorizontalLayout { spacing: 8px; alignment: start;
                                     Text { text: @tr("自动循环倒计时"); color: Theme.text; font-size: 13px; vertical-alignment: center; }
                                     VerticalLayout { width: 30px; alignment: center;
                                         InfoTip { hint-hover(visible) => { root.info-hint(1, visible); } }
@@ -916,6 +934,8 @@ export component MainWindow inherits Window {
                 ? @tr("打开后，软件运行时，每到 8:00、9:00 这样的整点，就会弹窗并播放默认提示音。默认提示音选了静音时，只弹窗。")
                 : root.hint-kind == 5
                 ? @tr("打开后，软件运行时，每到 8:30、9:30 这样的半点，就会弹窗并播放默认提示音。默认提示音选了静音时，只弹窗。")
+                : root.hint-kind == 6
+                ? @tr("闹钟或倒计时到点后，每 10 秒重播一次提示音。关闭提醒或到了计划结束时间就会停。长提示音会等播完再重播。")
                 : @tr("把这三个时间设成你常用的时长。倒计时结束后，点提醒窗口里的一个，就会按这个时长开始新一轮；“再来一轮”则沿用上一轮时长。");
             color: Theme.text; font-size: Typography.caption-size; wrap: word-wrap;
         }

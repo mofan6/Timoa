@@ -1,5 +1,6 @@
 //! Embedded chimes and an offline audio-only decoder. No installed codecs are required.
 use crate::data::{self, Folders};
+use crate::engine::Alert;
 use flate2::read::GzDecoder;
 use std::{fs, io::{Cursor, Read}, path::{Path, PathBuf}, process::{Command, Stdio},
     sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc}, thread, time::{Duration, Instant}};
@@ -24,8 +25,31 @@ const WAVS: [&[u8]; data::BUILTIN_SOUNDS.len() - 1] = [
 ];
 
 #[derive(Default)]
-pub struct Player { data: Vec<u8>, release_at: Option<Instant> }
+pub struct Player {
+    data: Vec<u8>,
+    release_at: Option<Instant>,
+    owner: Option<String>,
+}
 impl Player {
+    pub fn play_alert(&mut self, alert: &mut Alert, folders: &Folders, repeat: bool) {
+        if alert.sound == 0 { return; }
+        match self.play(alert.sound, folders) {
+            Ok(()) => {
+                self.owner = Some(alert.token.clone());
+                alert.schedule_repeat(repeat, Instant::now());
+            }
+            Err(error) => {
+                alert.repeat_at = None;
+                folders.log(&error);
+            }
+        }
+    }
+    pub fn stop_alert(&mut self, alert: &Alert) {
+        // Closing an older popup must not silence a newer reminder.
+        if self.owner.as_deref() == Some(&alert.token) { self.stop(); }
+    }
+    pub fn is_idle(&self) -> bool { self.data.is_empty() }
+
     pub fn play(&mut self, choice: i32, folders: &Folders) -> Result<(), String> {
         self.stop();
         if choice == 0 { return Ok(()); }
@@ -69,6 +93,7 @@ impl Player {
     pub fn stop(&mut self) {
         unsafe { windows_sys::Win32::Media::Audio::PlaySoundW(std::ptr::null(), std::ptr::null_mut(), 0); }
         self.release_at = None;
+        self.owner = None;
         self.data = Vec::new();
     }
 }

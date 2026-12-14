@@ -351,6 +351,18 @@
     "每次提醒只播放一次提示音。",
     "The sound plays once per reminder."
   ],
+  "静音时只弹窗。": [
+    "靜音時只彈窗。",
+    "Silent reminders only show a popup."
+  ],
+  "每 10 秒重播一次，直到关闭提醒或计划结束。": [
+    "每 10 秒重播一次，直到關閉提醒或計畫結束。",
+    "The sound repeats every 10 seconds until you dismiss the reminder or the plan ends."
+  ],
+  "每 10 秒重播一次，直到关闭提醒。": [
+    "每 10 秒重播一次，直到關閉提醒。",
+    "The sound repeats every 10 seconds until you dismiss the reminder."
+  ],
   "结束时提醒": [
     "結束時提醒",
     "Remind at end"
@@ -1050,6 +1062,14 @@
   "半点报时": [
     "半點報時",
     "Half-hour chime"
+  ],
+  "重复播放提示音": [
+    "重複播放提示音",
+    "Repeat reminder sound"
+  ],
+  "闹钟或倒计时到点后，每 10 秒重播一次提示音。关闭提醒或到了计划结束时间就会停。长提示音会等播完再重播。": [
+    "鬧鐘或倒數計時到點後，每 10 秒重播一次提示音。關閉提醒或到了計畫結束時間就會停。長提示音會等播完再重播。",
+    "Alarms and countdowns repeat their sound every 10 seconds until you dismiss the reminder or the plan ends. Longer sounds finish before they play again."
   ],
   "打开后，软件运行时，每到 8:00、9:00 这样的整点，就会弹窗并播放默认提示音。默认提示音选了静音时，只弹窗。": [
     "開啟後，軟體執行時，每到 8:00、9:00 這樣的整點，就會彈窗並播放預設提示音。預設提示音選了靜音時，只彈窗。",

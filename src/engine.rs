@@ -6,6 +6,8 @@ use std::{collections::{HashMap, HashSet}, time::{Duration, Instant}};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AlarmPhase { Start, End }
 
+const REPEAT_INTERVAL: Duration = Duration::from_secs(10);
+
 #[derive(Clone)]
 pub struct Alert {
     pub token: String,
@@ -18,11 +20,24 @@ pub struct Alert {
     pub clock_chime: bool,
     pub default_label: bool,
     pub alarm_occurrence: Option<(i64, AlarmPhase)>,
+    // A one-time alarm may already be gone from the schedule while its popup is open.
+    pub plan_end: Option<i64>,
+    pub repeat_at: Option<Instant>,
 }
 
 impl Alert {
     pub fn is_alarm_end(&self) -> bool {
         matches!(self.alarm_occurrence, Some((_, AlarmPhase::End)))
+    }
+    pub fn schedule_repeat(&mut self, enabled: bool, now: Instant) {
+        let eligible = self.sound > 0 && !self.warning && !self.clock_chime && !self.is_alarm_end();
+        self.repeat_at = (enabled && eligible).then(|| now + REPEAT_INTERVAL);
+    }
+    pub fn repeat_expired(&self, timestamp: i64) -> bool {
+        self.repeat_at.is_some() && self.plan_end.is_some_and(|end| timestamp >= end)
+    }
+    pub fn repeat_due(&self, now: Instant) -> bool {
+        self.repeat_at.is_some_and(|due| now >= due)
     }
 }
 
@@ -45,6 +60,7 @@ fn alarm_alert(alarm: &Alarm, phase: AlarmPhase) -> Alert {
         label: if alarm.label.is_empty() { default_label.into() } else { alarm.label.clone() },
         sound: alarm.sound, warning: false, countdown: false, clock_chime: false,
         default_label: alarm.label.is_empty(), alarm_occurrence: Some((alarm.fire_at, phase)),
+        plan_end: alarm.plan_end_at(), repeat_at: None,
     }
 }
 
@@ -330,7 +346,7 @@ impl Engine {
                 }
                 alerts.push(Alert { token: new_id(), id, title: "时间到了".into(), label: if timer.label.is_empty() { "这一轮专注已完成。".into() } else { timer.label.clone() },
                     sound: timer.sound, warning: false, countdown: true, clock_chime: false, default_label: timer.label.is_empty(),
-                    alarm_occurrence: None });
+                    alarm_occurrence: None, plan_end: None, repeat_at: None });
                 changed = true;
             }
         }
@@ -351,7 +367,8 @@ impl Engine {
                 && self.warned.insert((alarm.id.clone(), alarm.fire_at)) {
                 alerts.push(Alert { token: new_id(), id: alarm.id.clone(), title: "还有 5 分钟".into(), label: alarm.label.clone(),
                     sound: if alarm.sound == 0 { 0 } else { 1 }, warning: true, countdown: false, clock_chime: false,
-                    default_label: false, alarm_occurrence: Some((alarm.fire_at, AlarmPhase::Start)) });
+                    default_label: false, alarm_occurrence: Some((alarm.fire_at, AlarmPhase::Start)),
+                    plan_end: None, repeat_at: None });
             }
             if now < alarm.fire_at { continue; }
             if alarm.start_processed && alarm.end_fire_at().is_some_and(|at| now < at) { continue; }
@@ -364,7 +381,8 @@ impl Engine {
             }
             let end = alarm.end_fire_at();
             if !alarm.start_processed {
-                if end.is_none_or(|at| now < at) {
+                let cutoff = if self.doc.settings.repeat_sound { alarm.plan_end_at() } else { end };
+                if cutoff.is_none_or(|at| now < at) {
                     if now - alarm.fire_at <= GRACE { alerts.push(alarm_alert(alarm, AlarmPhase::Start)); }
                     else { missed += 1; }
                 }
@@ -406,7 +424,8 @@ impl Engine {
         self.last_chime_boundary = boundary;
         Some(Alert { token: new_id(), id: format!("clock-{boundary}"), title: title.into(),
             label: format!("{:02}:{:02}", local.hour(), local.minute()), sound: self.doc.settings.default_sound,
-            warning: false, countdown: false, clock_chime: true, default_label: false, alarm_occurrence: None })
+            warning: false, countdown: false, clock_chime: true, default_label: false, alarm_occurrence: None,
+            plan_end: None, repeat_at: None })
     }
 }
 
@@ -419,6 +438,70 @@ mod tests {
     fn boundary(hour: u32, minute: u32) -> i64 {
         Local::now().date_naive().and_hms_opt(hour, minute, 0).unwrap()
             .and_local_timezone(Local).earliest().unwrap().timestamp()
+    }
+
+    #[test]
+    fn repeat_stops_at_plan_end_even_without_an_end_reminder() {
+        let start = boundary(8, 0);
+        let end = boundary(8, 2);
+        let mut state = engine();
+        state.doc.settings.repeat_sound = true;
+        let alarm = Alarm { id: "study".into(), hour: 8, fire_at: start, end_minute: Some(482),
+            sound: 1, enabled: true, ..Alarm::default() };
+        state.doc.alarms.push(alarm.clone());
+        let mut alerts = vec![];
+        state.tick_alarms(start, &mut alerts);
+        assert!(state.doc.alarms.is_empty());
+        let mut reminder = alerts.pop().unwrap();
+        reminder.schedule_repeat(true, Instant::now());
+        assert!(!reminder.repeat_expired(end - 1));
+        assert!(reminder.repeat_expired(end));
+        assert!(reminder.repeat_expired(end + 1));
+        // Waking up within the usual five-minute grace period must not ring past the end.
+        state.doc.alarms.push(alarm);
+        state.tick_alarms(end + 1, &mut alerts);
+        assert!(alerts.is_empty());
+    }
+
+    #[test]
+    fn repeats_are_opt_in_and_only_for_audible_start_or_countdown_alerts() {
+        let start = boundary(8, 0);
+        let alarm = Alarm { hour: 8, fire_at: start, sound: 2, remind_at_end: true,
+            end_minute: Some(540), enabled: true, warn_before: true, ..Alarm::default() };
+        let now = Instant::now();
+        let mut reminder = alarm_alert(&alarm, AlarmPhase::Start);
+        reminder.schedule_repeat(false, now);
+        assert!(reminder.repeat_at.is_none());
+        reminder.schedule_repeat(true, now);
+        assert!(!reminder.repeat_due(now + Duration::from_millis(9999)));
+        assert!(reminder.repeat_due(now + Duration::from_secs(10)));
+        assert!(reminder.repeat_expired(boundary(9, 0)));
+        reminder.schedule_repeat(false, now);
+        assert!(!reminder.repeat_due(now + Duration::from_secs(60)));
+
+        let mut state = engine();
+        state.start(1, "test", 1).unwrap();
+        state.deadlines.clear();
+        let mut countdown = state.tick().0.pop().unwrap();
+        assert!(countdown.countdown);
+        countdown.schedule_repeat(true, now);
+        assert!(countdown.repeat_due(now + Duration::from_secs(10)));
+        assert!(!countdown.repeat_expired(i64::MAX));
+        countdown.sound = 0;
+        countdown.schedule_repeat(true, now);
+        assert!(countdown.repeat_at.is_none());
+
+        let mut once = vec![alarm_alert(&alarm, AlarmPhase::End)];
+        state.doc.alarms.push(alarm);
+        state.tick_alarms(start - 300, &mut once);
+        assert!(once[1].warning);
+        state.doc.settings.hourly_chime = true;
+        state.clock_checked_at = start - 1;
+        once.push(state.clock_chime(start).unwrap());
+        for mut alert in once {
+            alert.schedule_repeat(true, now);
+            assert!(alert.repeat_at.is_none());
+        }
     }
 
     #[test]

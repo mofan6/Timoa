@@ -1,6 +1,6 @@
 Unicode true
 !ifndef APP_VERSION
-  !define APP_VERSION "1.3.4"
+  !define APP_VERSION "1.3.5"
 !endif
 !ifndef APP_ARCH
   !define APP_ARCH "x64"

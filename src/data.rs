@@ -38,13 +38,14 @@ pub struct Settings {
     pub cycle_interval_seconds: u64,
     pub hourly_chime: bool,
     pub half_hour_chime: bool,
+    pub repeat_sound: bool,
 }
 impl Default for Settings {
     fn default() -> Self { Self { default_sound: 0, custom_name: String::new(), startup: false,
         width: 480., height: 760., selected_tab: 0, language: 0, theme: 0, color_theme: 0, custom_sounds: vec![],
         single_focus: false, stopwatch_enabled: false, focus_timer_id: String::new(), focus_duration_seconds: 1500, active_focus_mode: 0,
         quick_snooze_seconds: vec![300, 600, 900], auto_cycle: false, cycle_interval_seconds: 3,
-        hourly_chime: false, half_hour_chime: false } }
+        hourly_chime: false, half_hour_chime: false, repeat_sound: false } }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -71,6 +72,9 @@ pub struct Alarm {
 impl Alarm {
     pub fn end_fire_at(&self) -> Option<i64> {
         if !self.remind_at_end { return None; }
+        self.plan_end_at()
+    }
+    pub fn plan_end_at(&self) -> Option<i64> {
         let end = self.end_minute?;
         let date = Local.timestamp_opt(self.fire_at, 0).single()?.date_naive();
         local_time(date, end / 60, end % 60).filter(|&at| at > self.fire_at)

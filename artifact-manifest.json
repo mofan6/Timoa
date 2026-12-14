@@ -1,33 +1,33 @@
 {
   "name": "Timoa",
-  "version": "1.3.4",
-  "date": "2026-12-12",
+  "version": "1.3.5",
+  "date": "2026-12-15",
   "classification": "windows-x64 / windows-x86",
   "minimumTarget": "Windows 7 SP1",
   "artifacts": [
     {
-      "file": "Timoa-1.3.4-windows-x64.exe",
+      "file": "Timoa-1.3.5-windows-x64.exe",
       "architecture": "x64",
-      "bytes": 19113472,
-      "sha256": "B2B2D0464A687C8D9AFE389F3581016DB59BB03D74110B634B637200592B8860"
+      "bytes": 19127808,
+      "sha256": "23FA5AC4FF94DC91869CDD9EE2D32AEA3BC75B2B3673A916D06AFAC679DB5EFC"
     },
     {
-      "file": "Timoa-1.3.4-windows-x64-setup.exe",
+      "file": "Timoa-1.3.5-windows-x64-setup.exe",
       "architecture": "x64",
-      "bytes": 11729851,
-      "sha256": "4C721470B6C7A32095F7EBA0779E69A673BF14FE14A700679F0CE21F40D562CF"
+      "bytes": 11733720,
+      "sha256": "293DED1F9B723E6E03B6C481B540E32A2D4FE5A2AE5858E6F271FB8F4FEE0293"
     },
     {
-      "file": "Timoa-1.3.4-windows-x86.exe",
+      "file": "Timoa-1.3.5-windows-x86.exe",
       "architecture": "x86",
-      "bytes": 18612736,
-      "sha256": "0AC173FF6901FF4B77FDC848C2858AE0E780E4D27D45C2E26AFF89F00F420D5E"
+      "bytes": 18627584,
+      "sha256": "BFE1A5235A2EAA13F999BE744511786976C6F79FD6350B94BB4C470380F597C6"
     },
     {
-      "file": "Timoa-1.3.4-windows-x86-setup.exe",
+      "file": "Timoa-1.3.5-windows-x86-setup.exe",
       "architecture": "x86",
-      "bytes": 11753702,
-      "sha256": "EFF448503924776AD7AB8E9FC97FAFEDEF807C38398C9821879FB91772E9D7FB"
+      "bytes": 11758392,
+      "sha256": "DC45ED628D472628DD83E6D6CE59E23C742D265ADBCFAE9489C3C68EA433B56E"
     }
   ],
   "runtimeVerificationComplete": false

@@ -50,7 +50,6 @@ struct App {
     clock_alert: Option<Alert>,
     pending_clock: Option<Alert>,
     pending_clock_deadline: Option<Instant>,
-    sound_owner: Option<String>,
     quit_pending: bool,
     import_notice: String,
     preview_index: i32,
@@ -340,6 +339,7 @@ impl App {
         ui.set_language_index(self.engine.doc.settings.language);
         ui.set_hourly_chime(self.engine.doc.settings.hourly_chime);
         ui.set_half_hour_chime(self.engine.doc.settings.half_hour_chime);
+        ui.set_repeat_sound(self.engine.doc.settings.repeat_sound);
         sync_model(&self.countdown_names, self.engine.doc.countdown_names.iter().map(|name| name.as_str().into()).collect());
         sync_model(&self.alarm_names, self.engine.doc.alarm_names.iter().map(|name| name.as_str().into()).collect());
         ui.set_theme_index(self.engine.doc.settings.theme); ui.set_color_theme(self.engine.doc.settings.color_theme);
@@ -447,20 +447,17 @@ impl App {
     }
     fn receive_alerts(&mut self, alerts: Vec<Alert>) {
         // Sound is dispatched when a reminder becomes due, independently of the window queue.
-        for alert in alerts {
-            if let Some((at, AlarmPhase::End)) = alert.alarm_occurrence {
-                // An unacknowledged start or warning for this occurrence must
-                // not block its own end reminder. Other reminders keep their order.
-                let same_start = |previous: &Alert| previous.id == alert.id
-                    && previous.alarm_occurrence == Some((at, AlarmPhase::Start));
-                self.alerts.retain(|previous| !same_start(previous));
-                if self.alert.as_ref().is_some_and(same_start) { self.close_alert(); }
+        let repeat = self.engine.doc.settings.repeat_sound;
+        for mut alert in alerts {
+            if let Some((at, phase)) = alert.alarm_occurrence {
+                // A stale five-minute warning must not block its own repeating alarm.
+                self.discard_alerts(|previous| previous.id == alert.id
+                    && previous.alarm_occurrence == Some((at, AlarmPhase::Start))
+                    && (phase == AlarmPhase::End || (repeat && !alert.warning && previous.warning)));
             }
             if alert.sound > 0 {
                 self.stop_preview();
-                let folders = self.folders.clone();
-                if let Err(error) = self.player.play(alert.sound, &folders) { self.folders.log(&error); }
-                self.sound_owner = Some(alert.token.clone());
+                self.player.play_alert(&mut alert, &self.folders, repeat);
             }
             if alert.clock_chime {
                 self.pending_clock = Some(alert);
@@ -469,23 +466,45 @@ impl App {
             else { self.alerts.push_back(alert); }
         }
     }
+    fn set_repeat_sound(&mut self, enabled: bool) {
+        self.engine.doc.settings.repeat_sound = enabled;
+        let now = Instant::now();
+        for alert in self.alert.iter_mut().chain(&mut self.alerts) {
+            if !enabled && alert.repeat_at.is_some() { self.player.stop_alert(alert); }
+            alert.schedule_repeat(enabled, now);
+        }
+    }
+    fn update_repeat_sound(&mut self, timestamp: i64) {
+        if !self.engine.doc.settings.repeat_sound || (self.alert.is_none() && self.alerts.is_empty()) { return; }
+        // A queued alarm can still own the audio from its initial notification.
+        for alert in self.alert.iter_mut().chain(&mut self.alerts) {
+            if alert.repeat_expired(timestamp) {
+                alert.repeat_at = None;
+                self.player.stop_alert(alert);
+            }
+        }
+        // Only the displayed reminder may replay. A long sound or a newly due
+        // notification gets to finish first, even when a repeat is overdue.
+        if let Some(alert) = &mut self.alert
+            && alert.repeat_due(Instant::now())
+            && self.player.is_idle() {
+            self.player.play_alert(alert, &self.folders, true);
+        }
+    }
     fn close_alert(&mut self) {
         if let Some(alert) = self.alert.take() {
-            // Dismissing an older window must not stop the sound of a newer reminder.
-            if self.sound_owner.as_deref() == Some(alert.token.as_str()) {
-                self.player.stop(); self.sound_owner = None;
-            }
+            self.player.stop_alert(&alert);
             self.retire_alert_window();
         }
     }
     fn clear_alerts(&mut self) {
         self.close_alert(); self.close_clock_alert(); self.pending_clock = None; self.pending_clock_deadline = None;
         self.retire_alert_window();
-        self.alerts.clear(); self.player.stop(); self.sound_owner = None;
+        self.alerts.clear(); self.player.stop();
     }
     fn close_clock_alert(&mut self) {
         if let Some(alert) = self.clock_alert.take() {
-            if self.sound_owner.as_deref() == Some(alert.token.as_str()) { self.player.stop(); self.sound_owner = None; }
+            self.player.stop_alert(&alert);
             self.retire_alert_window();
         }
     }
@@ -506,12 +525,13 @@ impl App {
         if self.alert.is_some() { self.close_alert(); } else { self.close_clock_alert(); }
         self.retire_alert_window();
     }
-    fn discard_cycle_alerts(&mut self, id: &str) {
-        let sounding = self.alerts.iter().chain(self.alert.as_ref())
-            .any(|alert| alert.countdown && alert.id == id && self.sound_owner.as_deref() == Some(alert.token.as_str()));
-        if sounding { self.player.stop(); self.sound_owner = None; }
-        self.alerts.retain(|alert| !alert.countdown || alert.id != id);
-        if self.alert.as_ref().is_some_and(|alert| alert.countdown && alert.id == id) { self.close_alert(); }
+    fn discard_alerts(&mut self, matches: impl Fn(&Alert) -> bool) {
+        self.alerts.retain(|alert| {
+            if !matches(alert) { return true; }
+            self.player.stop_alert(alert);
+            false
+        });
+        if self.alert.as_ref().is_some_and(matches) { self.close_alert(); }
     }
     fn request_quit(&mut self) {
         self.commit();
@@ -756,6 +776,9 @@ fn save_editor(controller: &Controller) {
     let alarm = Alarm { id, label: data::text(ui.get_editor_label().as_str()), hour, minute, days, end_minute, fire_at,
         remind_at_end: end_minute.is_some() && ui.get_editor_remind_at_end(), start_processed,
         sound: selected_sound, warn_before: ui.get_editor_warn_before(), enabled };
+    if existing.is_some() {
+        app.discard_alerts(|alert| !alert.countdown && alert.id == alarm.id && alert.repeat_at.is_some());
+    }
     app.engine.put_alarm(alarm); app.editor = None; app.commit(); app.refresh(); ui.set_editor_visible(false);
 }
 
@@ -828,6 +851,7 @@ fn confirm(controller: &Controller, action: Confirmation) {
                 let custom_sounds = state.engine.doc.settings.custom_sounds.clone();
                 if state.engine.doc.stopwatch.running { state.engine.stopwatch_action("toggle"); }
                 state.engine.set_auto_cycle(false);
+                state.set_repeat_sound(false);
                 state.engine.doc.settings = data::Settings { custom_name, custom_sounds, ..data::Settings::default() };
                 state.restore_focus_draft();
                 i18n::select(0); state.apply_theme();
@@ -996,6 +1020,12 @@ fn bind(controller: &Controller, ui: &MainWindow) {
         let mut app = app.borrow_mut(); app.engine.doc.settings.half_hour_chime = !app.engine.doc.settings.half_hour_chime;
         app.commit(); app.refresh();
     });
+    action!(on_change_repeat_sound, |app| {
+        let mut app = app.borrow_mut();
+        let enabled = !app.engine.doc.settings.repeat_sound;
+        app.set_repeat_sound(enabled);
+        app.commit(); app.refresh();
+    });
     action!(on_delete_name, |app, kind, name| {
         let mut app = app.borrow_mut();
         let history = if kind == 0 { &mut app.engine.doc.countdown_names } else { &mut app.engine.doc.alarm_names };
@@ -1014,7 +1044,9 @@ fn bind(controller: &Controller, ui: &MainWindow) {
             if let Some(timer) = app.engine.focus_timer() { app.engine.doc.settings.focus_duration_seconds = timer.original_ms / 1000; }
             app.restore_focus_draft();
         }
-        app.engine.timer_action(id.as_str(), verb.as_str()); app.commit(); app.refresh();
+        app.engine.timer_action(id.as_str(), verb.as_str());
+        app.discard_alerts(|alert| alert.countdown && alert.id == id.as_str() && alert.repeat_at.is_some());
+        app.commit(); app.refresh();
     });
     action!(on_add_alarm, |app| { open_editor(&app, None); });
     action!(on_alarm_action, |app, id, verb| {
@@ -1026,11 +1058,18 @@ fn bind(controller: &Controller, ui: &MainWindow) {
                 let mut app = app.borrow_mut();
                 if let Some(ui) = app.ui.upgrade() {
                     if ui.get_pending_delete_id() == id {
-                        app.engine.remove_alarm(id.as_str()); ui.set_pending_delete_id("".into()); app.commit(); app.refresh();
+                        app.engine.remove_alarm(id.as_str());
+                        app.discard_alerts(|alert| !alert.countdown && alert.id == id.as_str() && alert.repeat_at.is_some());
+                        ui.set_pending_delete_id("".into()); app.commit(); app.refresh();
                     }
                 }
             }
-            "toggle" => { let mut app = app.borrow_mut(); app.engine.toggle_alarm(id.as_str()); app.commit(); app.refresh(); }
+            "toggle" => {
+                let mut app = app.borrow_mut();
+                app.engine.toggle_alarm(id.as_str());
+                app.discard_alerts(|alert| !alert.countdown && alert.id == id.as_str() && alert.repeat_at.is_some());
+                app.commit(); app.refresh();
+            }
             _ => {}
         }
     });
@@ -1086,7 +1125,14 @@ fn bind(controller: &Controller, ui: &MainWindow) {
         if app.engine.doc.settings.default_sound == id { app.engine.doc.settings.default_sound = 0; }
         for timer in &mut app.engine.doc.countdowns { if timer.sound == id { timer.sound = 0; } }
         for alarm in &mut app.engine.doc.alarms { if alarm.sound == id { alarm.sound = 0; } }
-        for alert in &mut app.alerts { if alert.sound == id { alert.sound = 0; } }
+        let App { player, alert, alerts, clock_alert, pending_clock, .. } = &mut *app;
+        for reminder in alerts.iter_mut().chain(alert).chain(clock_alert).chain(pending_clock) {
+            if reminder.sound == id {
+                player.stop_alert(reminder);
+                reminder.sound = 0;
+                reminder.repeat_at = None;
+            }
+        }
         app.refresh_sound_library();
         if let Some(ui) = app.ui.upgrade() {
             if let Some((timer, editor)) = draft { ui.set_draft_sound(app.sound_index(timer)); ui.set_editor_sound_index(app.sound_index(editor)); }
@@ -1181,7 +1227,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let app = Rc::new(RefCell::new(App { ui: ui.as_weak(), mini, compact: false, mini_positioned: false, engine: Engine::new(document, message), folders,
         player: audio::Player::default(), import: None, timer_rows, alarm_rows, day_rows, week_rows, focus_bars, countdown_names, alarm_names, week_offset: 0,
         week_day: Local::now().weekday().num_days_from_monday() as i32, editor: None, confirm: None, about: None,
-        alerts: VecDeque::new(), alert_ui: None, alert_ui_generation: 0, alert: None, clock_alert: None, pending_clock: None, pending_clock_deadline: None, sound_owner: None, quit_pending: false, import_notice: String::new(), preview_index: -1, preview_deadline: None,
+        alerts: VecDeque::new(), alert_ui: None, alert_ui_generation: 0, alert: None, clock_alert: None, pending_clock: None, pending_clock_deadline: None, quit_pending: false, import_notice: String::new(), preview_index: -1, preview_deadline: None,
         message_seen: String::new(), message_deadline: None }));
     app.borrow().restore_focus_draft();
     app.borrow().refresh_sound_library(); ui.set_draft_sound(app.borrow().sound_index(app.borrow().engine.doc.settings.default_sound)); bind(&app, &ui); app.borrow().apply_theme(); app.borrow_mut().refresh();
@@ -1229,10 +1275,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         app.player.release_finished();
         if app.message_deadline.is_some_and(|deadline| Instant::now() >= deadline) { app.engine.message.clear(); app.refresh(); }
         let (alerts, changed) = app.engine.tick();
-        for id in app.engine.take_cycle_restarts() { app.discard_cycle_alerts(&id); }
+        for id in app.engine.take_cycle_restarts() {
+            app.discard_alerts(|alert| alert.countdown && alert.id == id);
+        }
         app.receive_alerts(alerts);
         if changed { app.commit(); }
         let second = Local::now().timestamp();
+        app.update_repeat_sound(second);
         if second != last_second || changed {
             last_second = second; app.refresh();
             let count = app.engine.doc.countdowns.iter().filter(|t| !t.finished).count();

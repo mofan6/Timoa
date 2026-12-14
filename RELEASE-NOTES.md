@@ -1,3 +1,19 @@
+# Timoa 1.3.5 · 2026-12-15
+
+- 新增「重复播放提示音」，默认关闭。可在「设置 → 更多设置」中开启，适用于闹钟和倒计时。
+- 开启后，每 10 秒重播一次提示音，直到关闭提醒或到达计划结束时间。长音频会等播完再重播。
+- 提前 5 分钟提醒、计划结束提醒和整点、半点报时仍只响一次。静音时只弹窗。
+- 闹钟编辑器会显示当前的响铃方式。新开关随备份一起保存，导入旧备份时默认关闭。
+
+## Changes
+
+- Enable **Repeat reminder sound** in **Settings → More settings** for alarms and countdowns. It is off by default.
+- Sounds repeat every 10 seconds until you dismiss the reminder or the plan ends. Longer sounds finish before they play again.
+- Five-minute warnings, end reminders, and hourly and half-hour chimes still play once. Silent reminders only show a popup.
+- The alarm editor shows how the sound will play. Backups include the setting. Restoring an older backup leaves it off.
+
+---
+
 # Timoa 1.3.4 · 2026-12-12
 
 - 修复托盘模式或主窗口最小化时，提醒弹窗可能空白或出现在屏幕外的问题。

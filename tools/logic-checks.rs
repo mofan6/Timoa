@@ -10,12 +10,14 @@ fn reports_and_raw_names_roundtrip() {
     let mut document = data::Document::default();
     document.settings.hourly_chime = true;
     document.settings.half_hour_chime = true;
+    document.settings.repeat_sound = true;
     data::remember_name(&mut document.countdown_names, "  数学真题 · Chapter 2  ");
     data::remember_name(&mut document.alarm_names, "喝水 Drink water");
     document.name_history_initialized = true;
     let bytes = serde_json::to_vec(&document).unwrap();
     let restored = data::parse(&bytes).unwrap();
     assert!(restored.settings.hourly_chime && restored.settings.half_hour_chime);
+    assert!(restored.settings.repeat_sound);
     assert_eq!(restored.countdown_names, ["数学真题 · Chapter 2"]);
     assert_eq!(restored.alarm_names, ["喝水 Drink water"]);
 }
@@ -24,6 +26,7 @@ fn reports_and_raw_names_roundtrip() {
 fn old_profiles_default_reports_off_and_migrate_names_once() {
     let mut document = data::parse(br#"{"format":"TIMO.Native.v1","settings":{},"alarms":[{"label":"Alarm","hour":8,"minute":0,"fireAt":2000000000}],"countdowns":[{"label":"Focus","originalMs":60000,"remainingMs":60000,"paused":true}]}"#).unwrap();
     assert!(!document.settings.hourly_chime && !document.settings.half_hour_chime);
+    assert!(!document.settings.repeat_sound);
     assert_eq!(document.countdown_names, ["Focus"]);
     assert_eq!(document.alarm_names, ["Alarm"]);
     document.countdown_names.clear(); document.alarm_names.clear();
